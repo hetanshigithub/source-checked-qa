@@ -161,9 +161,10 @@ export default function App() {
       <main id="main" className="mx-auto max-w-[84rem] px-4 py-8 sm:px-8">
         {api.mode === 'demo' && (
           <p className="mb-6 max-w-[70ch] text-sm text-muted">
-            This demo runs entirely in your browser on sample documents. It uses simple word matching instead
-            of the embedding model the real backend uses, so scores differ. Run the API and set{' '}
-            <code>VITE_API_URL</code> to use the real thing.
+            This demo searches sample documents in your browser, using simple word matching instead of the
+            embedding model the real backend uses, so scores differ. A language model writes the answer,
+            and every quote it gives is checked against the documents before it is shown. Run the API and
+            set <code>VITE_API_URL</code> to use the full backend.
           </p>
         )}
 
