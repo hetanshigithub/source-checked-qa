@@ -17,6 +17,7 @@ afterEach(() => {
 
 describe('api/answer', () => {
   it('answers 503 when no key is set', async () => {
+    vi.stubEnv('GROQ_API_KEY', '')
     vi.stubEnv('OPENAI_API_KEY', '')
     vi.stubEnv('LLM_API_KEY', '')
     expect((await POST(request(valid))).status).toBe(503)
@@ -47,6 +48,21 @@ describe('api/answer', () => {
     const sent = JSON.parse(String(init.body))
     expect(sent.model).toBe('gpt-test')
     expect(sent.messages[1].content).toContain('[1] (source: a.txt)\nRecall at k measures retrieval.')
+  })
+
+  it('uses Groq when GROQ_API_KEY is set', async () => {
+    vi.stubEnv('OPENAI_API_KEY', 'sk-test')
+    vi.stubEnv('GROQ_API_KEY', 'gsk-test')
+    vi.stubEnv('LLM_MODEL', '')
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({ choices: [{ message: { content: '{"summary":"s","statements":[]}' } }] })),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const body = await (await POST(request(valid))).json()
+    expect(body.model).toBe('llama-3.3-70b-versatile')
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('https://api.groq.com/openai/v1/chat/completions')
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer gsk-test')
   })
 
   it('answers 502 when the model fails or replies with non-JSON', async () => {

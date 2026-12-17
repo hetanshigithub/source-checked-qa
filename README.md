@@ -56,7 +56,7 @@ When the site runs on Vercel with an `OPENAI_API_KEY`, the demo asks a language 
 4. Statements whose quote is not in the passages are removed and listed under **Removed**, so you can see what the model tried to claim.
 5. With no key, or if the call fails, the demo shows the extractive answer and says so.
 
-Optional settings: `LLM_MODEL` (default `gpt-4.1-mini`) and `LLM_BASE_URL` for any OpenAI-compatible endpoint. The function accepts at most 8 passages of 3,000 characters and refuses requests from other sites; set a monthly spending limit on the key as well.
+For a free option, set `GROQ_API_KEY` instead (from console.groq.com): the demo then uses Groq's free tier with the open `llama-3.3-70b-versatile` model. Optional settings: `LLM_MODEL` (default `gpt-4.1-mini`, or the Llama model with Groq) and `LLM_BASE_URL` for any OpenAI-compatible endpoint. The function accepts at most 8 passages of 3,000 characters and refuses requests from other sites; set a monthly spending limit on the key as well.
 
 ### Deploy to Vercel
 

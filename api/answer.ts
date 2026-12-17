@@ -63,8 +63,24 @@ export function buildMessages(question: string, passages: Passage[]) {
   ]
 }
 
+/** Groq (free tier, open models) when GROQ_API_KEY is set, otherwise OpenAI or LLM_BASE_URL. */
+function modelSettings(): { apiKey: string | undefined; baseUrl: string; model: string } {
+  if (process.env.GROQ_API_KEY) {
+    return {
+      apiKey: process.env.GROQ_API_KEY,
+      baseUrl: 'https://api.groq.com/openai/v1',
+      model: process.env.LLM_MODEL || 'llama-3.3-70b-versatile',
+    }
+  }
+  return {
+    apiKey: process.env.LLM_API_KEY || process.env.OPENAI_API_KEY,
+    baseUrl: (process.env.LLM_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, ''),
+    model: process.env.LLM_MODEL || 'gpt-4.1-mini',
+  }
+}
+
 export async function POST(request: Request): Promise<Response> {
-  const apiKey = process.env.OPENAI_API_KEY || process.env.LLM_API_KEY
+  const { apiKey, baseUrl, model } = modelSettings()
   if (!apiKey) return json({ error: 'The language model is not configured.' }, 503)
 
   // Only this site's own pages may call it from a browser.
@@ -81,8 +97,6 @@ export async function POST(request: Request): Promise<Response> {
   }
   if (!input) return json({ error: 'Send a question and 1 to 8 passages.' }, 400)
 
-  const model = process.env.LLM_MODEL || 'gpt-4.1-mini'
-  const baseUrl = (process.env.LLM_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '')
   try {
     const response = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
