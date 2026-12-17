@@ -97,8 +97,16 @@ export async function POST(request: Request): Promise<Response> {
       signal: AbortSignal.timeout(25_000),
     })
     if (!response.ok) {
-      console.error('model call failed', response.status, await response.text())
-      return json({ error: 'The language model call failed.' }, 502)
+      const detail = await response.text()
+      console.error('model call failed', response.status, detail)
+      let code: string | undefined
+      try {
+        code = (JSON.parse(detail) as { error?: { code?: string } }).error?.code ?? undefined
+      } catch {
+        code = undefined
+      }
+      // The status and OpenAI's error code (for example insufficient_quota) say what to fix.
+      return json({ error: 'The language model call failed.', upstream_status: response.status, code }, 502)
     }
     const payload = (await response.json()) as { choices?: { message?: { content?: string } }[] }
     const content = payload.choices?.[0]?.message?.content ?? ''

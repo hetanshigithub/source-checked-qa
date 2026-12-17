@@ -136,7 +136,11 @@ export function createDemoApi(sampleTexts: Record<string, string>, options: Demo
       llmOff = true
       return null
     }
-    if (!response.ok) throw new Error(`model endpoint answered ${response.status}`)
+    if (!response.ok) {
+      const body = (await response.json().catch(() => ({}))) as { upstream_status?: number; code?: string }
+      const reason = [body.upstream_status, body.code].filter(Boolean).join(' ')
+      throw new Error(reason || `endpoint ${response.status}`)
+    }
     const body = (await response.json()) as { model?: unknown; reply?: unknown }
     const reply = parseModelReply(body.reply)
     const { verified, unsupported } = verifyStatements(
@@ -294,7 +298,11 @@ export function createDemoApi(sampleTexts: Record<string, string>, options: Demo
         }
       } catch (error) {
         if (signal?.aborted) throw error
-        answer = { ...extractive, generator: 'extractive (LLM unavailable)' }
+        answer = {
+          ...extractive,
+          generator: 'extractive (LLM unavailable)',
+          llm_error: error instanceof Error ? error.message : String(error),
+        }
       }
 
       return {

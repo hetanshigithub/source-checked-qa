@@ -65,6 +65,7 @@ export function AnswerPanel({ result, activeCitation, onSelectCitation, stale, s
       {generator === 'extractive (LLM unavailable)' && (
         <p className="mt-5 text-sm text-muted">
           The language model could not be reached, so these are sentences picked from the documents.
+          {answer.llm_error && <span className="block text-xs">Reason: {answer.llm_error}</span>}
         </p>
       )}
 

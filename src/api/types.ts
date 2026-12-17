@@ -17,6 +17,8 @@ export interface Answer {
   generator?: string
   /** Statements the model made whose quotes were not found in the passages. */
   unsupported_claims?: string[]
+  /** Why the model could not be used, when generator is 'extractive (LLM unavailable)'. */
+  llm_error?: string
 }
 
 export interface RetrievedChunk {
