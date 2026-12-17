@@ -46,9 +46,21 @@ The backend allows requests from `http://localhost:5173` by default. For another
 
 A production build (`npm run build`) has no API address, so it runs in demo mode. Set `VITE_API_URL` at build time to point it at a hosted backend.
 
+### Answers written by a language model
+
+When the site runs on Vercel with an `OPENAI_API_KEY`, the demo asks a language model to write the answer. The key stays on the server in [`api/answer.ts`](api/answer.ts); the browser never sees it.
+
+1. The demo retrieves passages as before and sends them, with the question, to `/api/answer`.
+2. The model must reply with a short summary and statements that each quote a numbered passage.
+3. The browser checks every quote word for word against its passage ([`src/lib/quotes.ts`](src/lib/quotes.ts), the same rules as the Python backend). Found quotes become the numbered statements and are highlighted in the source.
+4. Statements whose quote is not in the passages are removed and listed under **Removed**, so you can see what the model tried to claim.
+5. With no key, or if the call fails, the demo shows the extractive answer and says so.
+
+Optional settings: `LLM_MODEL` (default `gpt-4.1-mini`) and `LLM_BASE_URL` for any OpenAI-compatible endpoint. The function accepts at most 8 passages of 3,000 characters and refuses requests from other sites; set a monthly spending limit on the key as well.
+
 ### Deploy to Vercel
 
-Import the repository, keep the Vite defaults (build command `npm run build`, output directory `dist`) and deploy. With no environment variables it deploys in demo mode.
+Import the repository, keep the Vite defaults (build command `npm run build`, output directory `dist`) and deploy. With no environment variables it deploys in demo mode. Add `OPENAI_API_KEY` under Settings → Environment Variables and redeploy to turn on model-written answers.
 
 ## How it works
 

@@ -294,3 +294,33 @@ describe('documents', () => {
     await waitFor(() => expect(screen.queryByText(/Your documents changed/)).not.toBeInTheDocument())
   })
 })
+
+describe('answers written by a language model', () => {
+  it('shows who wrote it, the summary, and the removed statements', async () => {
+    const fetchFn = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const { passages } = JSON.parse(String(init?.body))
+      return new Response(
+        JSON.stringify({
+          model: 'gpt-test',
+          reply: {
+            answerable: true,
+            summary: 'Because the vectors are normalized first.',
+            statements: [
+              { claim: 'kept', passage: 1, quote: passages[0].text.split('. ')[0] },
+              { claim: 'Cosine is always faster than L2', passage: 1, quote: 'Cosine is always faster than L2.' },
+            ],
+          },
+        }),
+      )
+    })
+    const { user } = renderApp(createDemoApi(sampleTexts, { llmEndpoint: '/api/answer', fetchFn }))
+    await ask(user, 'Why can an inner-product index be used for cosine similarity?')
+
+    await screen.findByRole('heading', { name: 'Answer' })
+    expect(screen.getByText(/Written by gpt-test/)).toBeInTheDocument()
+    expect(screen.getByText('Because the vectors are normalized first.')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: /^Statement \d/ })).toHaveLength(1)
+    expect(screen.getByText(/Removed 1 statement: quote not found/)).toBeInTheDocument()
+    expect(screen.getByText('Cosine is always faster than L2')).toBeInTheDocument()
+  })
+})

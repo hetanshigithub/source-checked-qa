@@ -13,6 +13,10 @@ export interface Answer {
   key_insights: string[]
   citations: Citation[]
   confidence_score: number
+  /** 'extractive', 'extractive (LLM unavailable)', or 'llm (<model>)'. Older backends omit it. */
+  generator?: string
+  /** Statements the model made whose quotes were not found in the passages. */
+  unsupported_claims?: string[]
 }
 
 export interface RetrievedChunk {

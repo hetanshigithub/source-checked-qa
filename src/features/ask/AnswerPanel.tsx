@@ -18,6 +18,10 @@ export function AnswerPanel({ result, activeCitation, onSelectCitation, stale, s
   const { answer, answerable } = result
   const citations = answer.citations
   const statementsVisible = answerable || showClosest
+  const generator = answer.generator ?? 'extractive'
+  const fromModel = generator.startsWith('llm')
+  const modelName = fromModel ? generator.replace(/^llm \((.*)\)$/, '$1') : null
+  const removed = answer.unsupported_claims ?? []
 
   useEffect(() => {
     headingRef.current?.focus({ preventScroll: true })
@@ -45,6 +49,24 @@ export function AnswerPanel({ result, activeCitation, onSelectCitation, stale, s
       <div className="mt-5">
         <ConfidenceMeter value={answer.confidence_score} threshold={result.confidence_threshold} />
       </div>
+
+      {fromModel && (
+        <div className="mt-5">
+          <p className="text-sm text-muted">
+            Written by {modelName}. Every statement below is a quote the app found word for word in
+            the documents.
+          </p>
+          {(answerable || showClosest || citations.length === 0) && (
+            <p className="reading mt-2">{answer.summary}</p>
+          )}
+        </div>
+      )}
+
+      {generator === 'extractive (LLM unavailable)' && (
+        <p className="mt-5 text-sm text-muted">
+          The language model could not be reached, so these are sentences picked from the documents.
+        </p>
+      )}
 
       {!answerable && (
         <div className="mt-5 text-base">
@@ -101,6 +123,19 @@ export function AnswerPanel({ result, activeCitation, onSelectCitation, stale, s
             )
           })}
         </ol>
+      )}
+
+      {removed.length > 0 && (
+        <details className="mt-5 rounded-md bg-warn-bg px-4 py-3 text-sm text-warn">
+          <summary className="cursor-pointer font-semibold">
+            Removed {plural(removed.length, 'statement')}: quote not found in the documents
+          </summary>
+          <ul className="mt-2 list-disc space-y-1 pl-5">
+            {removed.map((claim, index) => (
+              <li key={`${index}-${claim.slice(0, 24)}`}>{claim}</li>
+            ))}
+          </ul>
+        </details>
       )}
 
       {statementsVisible && citations.length > 0 && (

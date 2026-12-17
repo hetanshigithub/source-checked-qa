@@ -1,0 +1,110 @@
+/**
+ * Vercel function: asks a language model to answer from the passages the demo
+ * retrieved. The API key stays on the server (set OPENAI_API_KEY in the Vercel
+ * project). The browser checks every quote in the reply before showing it.
+ *
+ * Without a key it answers 503, and the demo keeps its extractive answers.
+ */
+
+const SYSTEM_PROMPT = `You answer questions using only the numbered passages you are given.
+
+Reply with one JSON object and nothing else:
+{
+  "answerable": true or false,
+  "summary": "2-3 sentence answer in your own words",
+  "statements": [
+    {"claim": "one fact the answer relies on", "passage": 1, "quote": "sentence copied exactly from that passage"}
+  ]
+}
+
+Rules:
+- Every claim needs a quote copied character for character from the passage number you give.
+- Use at most 4 statements. Do not use knowledge from outside the passages.
+- If the passages do not answer the question, set "answerable" to false, explain that in
+  "summary", and return an empty "statements" list.`
+
+const MAX_PASSAGES = 8
+const MAX_PASSAGE_CHARS = 3000
+const MAX_QUESTION_CHARS = 1000
+
+interface Passage {
+  source: string
+  text: string
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+  })
+}
+
+function readBody(body: unknown): { question: string; passages: Passage[] } | null {
+  if (!body || typeof body !== 'object') return null
+  const { question, passages } = body as Record<string, unknown>
+  if (typeof question !== 'string' || question.trim().length < 3 || question.length > MAX_QUESTION_CHARS) return null
+  if (!Array.isArray(passages) || passages.length < 1 || passages.length > MAX_PASSAGES) return null
+  const clean: Passage[] = []
+  for (const p of passages) {
+    if (!p || typeof p !== 'object') return null
+    const { source, text } = p as Record<string, unknown>
+    if (typeof source !== 'string' || typeof text !== 'string') return null
+    if (!text.trim() || text.length > MAX_PASSAGE_CHARS || source.length > 200) return null
+    clean.push({ source, text })
+  }
+  return { question: question.trim(), passages: clean }
+}
+
+export function buildMessages(question: string, passages: Passage[]) {
+  const numbered = passages.map((p, i) => `[${i + 1}] (source: ${p.source})\n${p.text}`).join('\n\n')
+  return [
+    { role: 'system', content: SYSTEM_PROMPT },
+    { role: 'user', content: `Passages:\n\n${numbered}\n\nQuestion: ${question}` },
+  ]
+}
+
+export async function POST(request: Request): Promise<Response> {
+  const apiKey = process.env.OPENAI_API_KEY || process.env.LLM_API_KEY
+  if (!apiKey) return json({ error: 'The language model is not configured.' }, 503)
+
+  // Only this site's own pages may call it from a browser.
+  const origin = request.headers.get('origin')
+  if (origin && new URL(origin).host !== request.headers.get('host')) {
+    return json({ error: 'Cross-site requests are not allowed.' }, 403)
+  }
+
+  let input: { question: string; passages: Passage[] } | null = null
+  try {
+    input = readBody(await request.json())
+  } catch {
+    input = null
+  }
+  if (!input) return json({ error: 'Send a question and 1 to 8 passages.' }, 400)
+
+  const model = process.env.LLM_MODEL || 'gpt-4.1-mini'
+  const baseUrl = (process.env.LLM_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '')
+  try {
+    const response = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({
+        model,
+        messages: buildMessages(input.question, input.passages),
+        temperature: 0,
+        max_tokens: 700,
+        response_format: { type: 'json_object' },
+      }),
+      signal: AbortSignal.timeout(25_000),
+    })
+    if (!response.ok) {
+      console.error('model call failed', response.status, await response.text())
+      return json({ error: 'The language model call failed.' }, 502)
+    }
+    const payload = (await response.json()) as { choices?: { message?: { content?: string } }[] }
+    const content = payload.choices?.[0]?.message?.content ?? ''
+    return json({ model, reply: JSON.parse(content) })
+  } catch (error) {
+    console.error('model call failed', error)
+    return json({ error: 'The language model call failed.' }, 502)
+  }
+}

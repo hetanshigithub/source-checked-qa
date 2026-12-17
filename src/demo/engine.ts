@@ -1,4 +1,5 @@
 import { ApiError } from '../api/types'
+import { parseModelReply, verifyStatements } from '../lib/quotes'
 import type {
   Api,
   Citation,
@@ -97,7 +98,60 @@ export function locateCitations(statements: string[], retrieved: { rank: number;
   })
 }
 
-export function createDemoApi(sampleTexts: Record<string, string>): Api {
+export interface DemoOptions {
+  /** Server endpoint that asks a language model (api/answer.ts). Off when unset. */
+  llmEndpoint?: string
+  fetchFn?: typeof fetch
+}
+
+interface ModelAnswer {
+  summary: string
+  statements: string[]
+  unsupported: string[]
+  modelAnswerable: boolean
+  generator: string
+}
+
+export function createDemoApi(sampleTexts: Record<string, string>, options: DemoOptions = {}): Api {
+  const fetchFn = options.fetchFn ?? ((input, init) => fetch(input, init))
+  // Set once the endpoint says no model is configured, so later questions skip the call.
+  let llmOff = !options.llmEndpoint
+
+  /**
+   * Ask the language model, then keep only statements whose quotes are in the passages.
+   * Returns null when no model is configured; throws when the call or reply fails.
+   */
+  async function askModel(question: string, retrieved: RetrievedChunk[], signal?: AbortSignal): Promise<ModelAnswer | null> {
+    if (llmOff || !retrieved.length) return null
+    const response = await fetchFn(options.llmEndpoint!, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        question,
+        passages: retrieved.map((r) => ({ source: r.source_file, text: r.text })),
+      }),
+      signal,
+    })
+    if (response.status === 503 || response.status === 404 || response.status === 405) {
+      llmOff = true
+      return null
+    }
+    if (!response.ok) throw new Error(`model endpoint answered ${response.status}`)
+    const body = (await response.json()) as { model?: unknown; reply?: unknown }
+    const reply = parseModelReply(body.reply)
+    const { verified, unsupported } = verifyStatements(
+      reply.statements,
+      retrieved.map((r) => r.text ?? ''),
+    )
+    return {
+      summary: reply.summary,
+      statements: verified,
+      unsupported,
+      modelAnswerable: reply.answerable,
+      generator: `llm (${typeof body.model === 'string' ? body.model : 'model'})`,
+    }
+  }
+
   const documents: StoredDocument[] = Object.entries(sampleTexts)
     .map(([name, text]) => ({ name, origin: 'sample' as const, text: normalize(text), sizeBytes: text.length }))
     .sort((a, b) => a.name.localeCompare(b.name))
@@ -163,7 +217,7 @@ export function createDemoApi(sampleTexts: Record<string, string>): Api {
       return { documents: describe(), total_chunks: chunks.length }
     },
 
-    async query(question, topK): Promise<QueryResponse> {
+    async query(question, topK, signal): Promise<QueryResponse> {
       const started = performance.now()
       const queryTerms = new Set(tokenize(question))
       const q = vector(new Map([...queryTerms].map((t) => [t, 1])))
@@ -213,15 +267,40 @@ export function createDemoApi(sampleTexts: Record<string, string>): Api {
       const avg = top.length ? top.reduce((a, b) => a + b, 0) / top.length : 0
       const confidence = Math.min(1, 0.55 * avg + 0.35 * coverage + (top.length ? 0.1 : 0))
 
+      const extractive = {
+        summary: statements.slice(0, 2).join(' '),
+        key_insights: statements,
+        citations: locateCitations(statements, retrieved as never),
+        confidence_score: Math.round(confidence * 10000) / 10000,
+      }
+      let answer: QueryResponse['answer'] = { ...extractive, generator: 'extractive' }
+      let answerable = confidence >= DEMO_THRESHOLD && statements.length > 0
+
+      try {
+        const model = await askModel(question, retrieved, signal)
+        if (model) {
+          const noQuotesFound = model.modelAnswerable && model.statements.length === 0
+          answer = {
+            summary: noQuotesFound
+              ? 'The model wrote an answer, but none of its supporting quotes could be found in the passages, so it is not shown.'
+              : model.summary,
+            key_insights: model.statements,
+            citations: locateCitations(model.statements, retrieved as never),
+            confidence_score: extractive.confidence_score,
+            generator: model.generator,
+            unsupported_claims: model.unsupported,
+          }
+          answerable = confidence >= DEMO_THRESHOLD && model.modelAnswerable && model.statements.length > 0
+        }
+      } catch (error) {
+        if (signal?.aborted) throw error
+        answer = { ...extractive, generator: 'extractive (LLM unavailable)' }
+      }
+
       return {
         question,
-        answer: {
-          summary: statements.slice(0, 2).join(' '),
-          key_insights: statements,
-          citations: locateCitations(statements, retrieved as never),
-          confidence_score: Math.round(confidence * 10000) / 10000,
-        },
-        answerable: confidence >= DEMO_THRESHOLD && statements.length > 0,
+        answer,
+        answerable,
         confidence_threshold: DEMO_THRESHOLD,
         retrieved,
         latency_ms: Math.round((performance.now() - started) * 100) / 100,
