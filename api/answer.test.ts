@@ -65,6 +65,24 @@ describe('api/answer', () => {
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer gsk-test')
   })
 
+  it('moves to the next Groq model when one is not found', async () => {
+    vi.stubEnv('GROQ_API_KEY', 'gsk-test')
+    vi.stubEnv('LLM_MODEL', '')
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      const { model } = JSON.parse(String(init.body))
+      if (model === 'llama-3.3-70b-versatile') {
+        return new Response(JSON.stringify({ error: { code: 'model_not_found' } }), { status: 404 })
+      }
+      return new Response(JSON.stringify({ choices: [{ message: { content: '{"summary":"s","statements":[]}' } }] }))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const body = await (await POST(request(valid))).json()
+    expect(body.model).toBe('openai/gpt-oss-120b')
+    const sent = JSON.parse(String((fetchMock.mock.calls[1] as unknown as [string, RequestInit])[1].body))
+    expect(sent.reasoning_effort).toBe('low')
+    expect(sent.max_tokens).toBe(3000)
+  })
+
   it('answers 502 when the model fails or replies with non-JSON', async () => {
     vi.stubEnv('OPENAI_API_KEY', 'sk-test')
     vi.stubGlobal('fetch', vi.fn(async () => new Response('nope', { status: 500 })))

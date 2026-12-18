@@ -64,23 +64,50 @@ export function buildMessages(question: string, passages: Passage[]) {
 }
 
 /** Groq (free tier, open models) when GROQ_API_KEY is set, otherwise OpenAI or LLM_BASE_URL. */
-function modelSettings(): { apiKey: string | undefined; baseUrl: string; model: string } {
+// Tried in order on Groq; a model the account can't use (404) moves on to the next.
+const GROQ_MODELS = ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'llama-3.1-8b-instant']
+
+function modelSettings(): { apiKey: string | undefined; baseUrl: string; models: string[] } {
   if (process.env.GROQ_API_KEY) {
     return {
       apiKey: process.env.GROQ_API_KEY,
       baseUrl: 'https://api.groq.com/openai/v1',
-      model: process.env.LLM_MODEL || 'llama-3.3-70b-versatile',
+      models: process.env.LLM_MODEL ? [process.env.LLM_MODEL] : GROQ_MODELS,
     }
   }
   return {
     apiKey: process.env.LLM_API_KEY || process.env.OPENAI_API_KEY,
     baseUrl: (process.env.LLM_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, ''),
-    model: process.env.LLM_MODEL || 'gpt-4.1-mini',
+    models: [process.env.LLM_MODEL || 'gpt-4.1-mini'],
+  }
+}
+
+// The first model that worked, reused while this server instance is warm.
+let workingModel: string | null = null
+
+function requestBody(model: string, messages: ReturnType<typeof buildMessages>) {
+  const reasoning = model.startsWith('openai/gpt-oss')
+  return {
+    model,
+    messages,
+    temperature: 0,
+    // Reasoning models spend tokens thinking before they answer.
+    max_tokens: reasoning ? 3000 : 700,
+    ...(reasoning ? { reasoning_effort: 'low' } : {}),
+    response_format: { type: 'json_object' },
+  }
+}
+
+function errorCode(detail: string): string | undefined {
+  try {
+    return (JSON.parse(detail) as { error?: { code?: string } }).error?.code ?? undefined
+  } catch {
+    return undefined
   }
 }
 
 export async function POST(request: Request): Promise<Response> {
-  const { apiKey, baseUrl, model } = modelSettings()
+  const { apiKey, baseUrl, models } = modelSettings()
   if (!apiKey) return json({ error: 'The language model is not configured.' }, 503)
 
   // Only this site's own pages may call it from a browser.
@@ -97,34 +124,35 @@ export async function POST(request: Request): Promise<Response> {
   }
   if (!input) return json({ error: 'Send a question and 1 to 8 passages.' }, 400)
 
+  const messages = buildMessages(input.question, input.passages)
+  const candidates = workingModel && models.includes(workingModel)
+    ? [workingModel, ...models.filter((m) => m !== workingModel)]
+    : models
+  let last: { status: number; code?: string } = { status: 0 }
   try {
-    const response = await fetch(`${baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({
-        model,
-        messages: buildMessages(input.question, input.passages),
-        temperature: 0,
-        max_tokens: 700,
-        response_format: { type: 'json_object' },
-      }),
-      signal: AbortSignal.timeout(25_000),
-    })
-    if (!response.ok) {
-      const detail = await response.text()
-      console.error('model call failed', response.status, detail)
-      let code: string | undefined
-      try {
-        code = (JSON.parse(detail) as { error?: { code?: string } }).error?.code ?? undefined
-      } catch {
-        code = undefined
+    for (const model of candidates) {
+      const response = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify(requestBody(model, messages)),
+        signal: AbortSignal.timeout(25_000),
+      })
+      if (!response.ok) {
+        const detail = await response.text()
+        console.error('model call failed', model, response.status, detail)
+        last = { status: response.status, code: errorCode(detail) }
+        // Model missing or not enabled for this account: try the next one.
+        if (response.status === 404 || last.code === 'model_not_found' || last.code === 'model_decommissioned') continue
+        break
       }
-      // The status and OpenAI's error code (for example insufficient_quota) say what to fix.
-      return json({ error: 'The language model call failed.', upstream_status: response.status, code }, 502)
+      const payload = (await response.json()) as { choices?: { message?: { content?: string } }[] }
+      const content = payload.choices?.[0]?.message?.content ?? ''
+      const reply = JSON.parse(content)
+      workingModel = model
+      return json({ model, reply })
     }
-    const payload = (await response.json()) as { choices?: { message?: { content?: string } }[] }
-    const content = payload.choices?.[0]?.message?.content ?? ''
-    return json({ model, reply: JSON.parse(content) })
+    // The status and the provider's error code (for example insufficient_quota) say what to fix.
+    return json({ error: 'The language model call failed.', upstream_status: last.status, code: last.code }, 502)
   } catch (error) {
     console.error('model call failed', error)
     return json({ error: 'The language model call failed.' }, 502)
